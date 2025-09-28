@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Filtros de Imagen (Canvas)</title>
+  <style>
+    :root { font-family: system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, Noto Sans, sans-serif; }
+    body { margin: 0; padding: 24px; background: #0b1015; color: #e6eef7; }
+    h1 { font-size: 20px; margin: 0 0 12px; font-weight: 700; }
+    .wrap { display: grid; grid-template-columns: 280px 1fr; gap: 20px; align-items: start; }
+    .panel { background: #0f1621; border: 1px solid #202a39; border-radius: 14px; padding: 16px; box-shadow: 0 10px 30px rgba(0,0,0,.35); }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    button, label { font-size: 14px; }
+    button {
+      background: #1a2433; color: #e6eef7; border: 1px solid #2a3950; border-radius: 12px; padding: 8px 10px; cursor: pointer;
+      transition: transform .06s ease, background .2s ease, border-color .2s ease;
+    }
+    button:hover { background: #223049; border-color: #3a5274; }
+    button:active { transform: translateY(1px); }
+    input[type="range"] { width: 100%; }
+    .canvasWrap { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    canvas { max-width: 100%; width: 100%; background: #0b0f15; border: 1px solid #1b2433; border-radius: 12px; }
+    small { opacity: .8; }
+  </style>
+</head>
+<body>
+  <h1>Filtros en Canvas</h1>
+  <div class="wrap">
+    <div class="panel">
+      <div>
+        <label for="fileInput">Cargar imagen</label><br />
+        <input id="fileInput" type="file" accept="image/*" />
+      </div>
+      <div class="row" style="margin-top:12px">
+        <button id="btnReset">Reiniciar</button>
+        <button id="btnGris">Blanco y negro</button>
+        <button id="btnSobel">Bordes (Sobel)</button>
+      </div>
+      <hr style="border-color:#1b2433; margin:14px 0" />
+      <div class="row">
+        <button id="btnInvertir">Invertir</button>
+        <button id="btnSepia">Sepia</button>
+        <button id="btnBlur">Desenfoque</button>
+        <button id="btnSharpen">Enfocar</button>
+        <button id="btnBrillo">Brillo</button>
+        <button id="btnEmboss">Relieve</button>
+      </div>
+      <div style="margin-top:12px">
+        <label for="umbral">Umbral (b/n): <span id="umbralVal">128</span></label>
+        <input id="umbral" type="range" min="0" max="255" value="128" />
+        <div class="row"><button id="btnThreshold">Aplicar umbral</button></div>
+      </div>
+      <p style="margin-top:12px"><small>Tip: puedes combinar filtros (p. ej., Sepia → Enfocar). Cada clic aplica encima del resultado actual.</small></p>
+    </div>
+    <div class="canvasWrap">
+      <div>
+        <small>Original</small>
+        <canvas id="canvas"></canvas>
+      </div>
+      <div>
+        <small>Resultado</small>
+        <canvas id="resultado"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ---------- Setup ----------
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.src = '/static/itzel.jpg'; // pon aquí tu imagen por defecto en static/
+
+    const canvasSrc = document.getElementById('canvas');
+    const ctxSrc = canvasSrc.getContext('2d');
+    const canvasDst = document.getElementById('resultado');
+    const ctxDst = canvasDst.getContext('2d');
+
+    const fileInput = document.getElementById('fileInput');
+    const btnReset = document.getElementById('btnReset');
+    const btnGris = document.getElementById('btnGris');
+    const btnSobel = document.getElementById('btnSobel');
+    const btnInvertir = document.getElementById('btnInvertir');
+    const btnSepia = document.getElementById('btnSepia');
+    const btnBlur = document.getElementById('btnBlur');
+    const btnSharpen = document.getElementById('btnSharpen');
+    const btnBrillo = document.getElementById('btnBrillo');
+    const btnEmboss = document.getElementById('btnEmboss');
+    const btnThreshold = document.getElementById('btnThreshold');
+    const rangeUmbral = document.getElementById('umbral');
+    const umbralVal = document.getElementById('umbralVal');
+
+    let originalBitmap = null; // para reset
+    function setupCanvases(w, h) { canvasSrc.width = w; canvasSrc.height = h; canvasDst.width = w; canvasDst.height = h; }
+
+    img.onload = async () => {
+      setupCanvases(img.width, img.height);
+      ctxSrc.drawImage(img, 0, 0);
+      ctxDst.drawImage(img, 0, 0);
+      originalBitmap = await createImageBitmap(img);
+    };
+
+    fileInput.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async (ev) => {
+        const im = new Image();
+        im.onload = async () => {
+          setupCanvases(im.width, im.height);
+          ctxSrc.drawImage(im, 0, 0);
+          ctxDst.drawImage(im, 0, 0);
+          originalBitmap = await createImageBitmap(im);
+        };
+        im.src = ev.target.result;
+      };
+      reader.readAsDataURL(file);
+    });
+
+    btnReset.addEventListener('click', () => {
+      if (!originalBitmap) return;
+      setupCanvases(originalBitmap.width, originalBitmap.height);
+      ctxSrc.drawImage(originalBitmap, 0, 0);
+      ctxDst.drawImage(originalBitmap, 0, 0);
+    });
+
+    rangeUmbral.addEventListener('input', () => { umbralVal.textContent = rangeUmbral.value; });
+
+    // ---------- Helper: aplicar filtro inmediato contra /apply ----------
+    async function applyFilterStep(step) {
+      // 1) tomamos el contenido actual de canvasDst como base
+      const blob = await new Promise(resolve => canvasDst.toBlob(resolve, 'image/png'));
+      const fd = new FormData();
+      fd.append('image', blob, 'current.png');
+      fd.append('pipeline', JSON.stringify([step])); // un solo filtro
+
+      const res = await fetch('/apply', { method: 'POST', body: fd });
+      if (!res.ok) {
+        try {
+          const j = await res.json();
+          alert('Error: ' + (j.error || res.statusText));
+        } catch { alert('Error al procesar'); }
+        return;
+      }
+      const outBlob = await res.blob();
+      const bmp = await createImageBitmap(outBlob);
+
+      // 2) Pintamos el resultado y actualizamos el "resultado" como nuevo estado
+      if (bmp.width !== canvasDst.width || bmp.height !== canvasDst.height) {
+        canvasDst.width = bmp.width; canvasDst.height = bmp.height;
+      }
+      ctxDst.clearRect(0, 0, canvasDst.width, canvasDst.height);
+      ctxDst.drawImage(bmp, 0, 0);
+    }
+
+    // ---------- Botones: cada uno aplica su filtro al instante ----------
+    btnGris.addEventListener('click', () => applyFilterStep({ name: 'gris' }));
+    btnInvertir.addEventListener('click', () => applyFilterStep({ name: 'invertir' }));
+    btnSepia.addEventListener('click', () => applyFilterStep({ name: 'sepia' }));
+    btnBlur.addEventListener('click', () => applyFilterStep({ name: 'blur' }));
+    btnSharpen.addEventListener('click', () => applyFilterStep({ name: 'sharpen' }));
+    btnBrillo.addEventListener('click', () => applyFilterStep({ name: 'brillo', params: { factor: 40 }}));
+    btnEmboss.addEventListener('click', () => applyFilterStep({ name: 'emboss' }));
+    btnSobel.addEventListener('click', () => applyFilterStep({ name: 'sobel' }));
+    btnThreshold.addEventListener('click', () => applyFilterStep({ name: 'umbral', params: { t: Number(rangeUmbral.value) }}));
+  </script>
+</body>
+</html>
